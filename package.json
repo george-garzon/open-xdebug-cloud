@@ -1,0 +1,30 @@
+{
+  "name": "open-xdebug-cloud",
+  "version": "0.1.0",
+  "description": "Self-hosted, open-source DBGp relay compatible with the Xdebug Cloud protocol. Deployable with Docker / Coolify.",
+  "license": "MIT",
+  "bin": {
+    "oxc": "bin/oxc.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "start": "node bin/oxc.js server",
+    "bridge": "node bin/oxc.js bridge",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "xdebug",
+    "dbgp",
+    "php",
+    "debugging",
+    "proxy",
+    "relay",
+    "coolify"
+  ]
+}

@@ -1,0 +1,33 @@
+# Deploy with Coolify: New Resource -> (Public|Private) Repository -> Build Pack "Docker Compose".
+# Then set the "relay" service domain to e.g. https://xdebug.example.com:8080 for the status page,
+# and open TCP 9020 + 9021 in your server firewall. See README.md.
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Hostname developers use to reach the relay (shown in the setup snippets).
+      - PUBLIC_HOST=${PUBLIC_HOST:-}
+      # Optional comma-separated allowlist of debug keys. Empty = any key.
+      - ALLOWED_KEYS=${ALLOWED_KEYS:-}
+      # Set to false to serve the IDE port as plain TCP (not recommended).
+      - IDE_TLS=${IDE_TLS:-true}
+      # Optional: bring your own certificate (mount it and point these at it).
+      - TLS_CERT_FILE=${TLS_CERT_FILE:-}
+      - TLS_KEY_FILE=${TLS_KEY_FILE:-}
+    ports:
+      # Raw TCP: these bypass Coolify's HTTP proxy and must be published directly.
+      - "${XDEBUG_PUBLIC_PORT:-9020}:9020" # Xdebug (PHP) connects here
+      - "${IDE_PUBLIC_PORT:-9021}:9021"    # IDEs / bridge connect here (TLS)
+    expose:
+      - "8080" # status page + /health, routed by Coolify's proxy via the domain
+    volumes:
+      - relay-data:/data # keeps the generated TLS cert (and its fingerprint) stable
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  relay-data:
