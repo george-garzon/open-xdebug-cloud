@@ -16,6 +16,7 @@ Usage:
   oxc bridge [options]       Connect your local IDE to a relay
   oxc key [--uuid]           Generate a debug key (--uuid for native cloud-id mode)
   oxc host <key>             Print the *.cloud.xdebug.com host Xdebug dials for a cloud id
+  oxc healthcheck            Exit 0 if the relay on this machine is up (for Docker HEALTHCHECK)
 
 Bridge options (or env vars):
   --server <host[:port]>     Relay address, IDE port defaults to 9021       (OXC_SERVER)
@@ -63,14 +64,26 @@ async function runServer() {
     allowedKeys: allowed.length ? new Set(allowed) : null,
     initTimeoutMs: Number(env.INIT_TIMEOUT_MS || 10_000),
     maxListenersPerKey: Number(env.MAX_LISTENERS_PER_KEY || 16),
+    maxPendingXdebug: Number(env.MAX_PENDING_XDEBUG || 1024),
+    sessionIdleTimeoutMs: env.SESSION_IDLE_TIMEOUT_MS === undefined ? 3_600_000 : Number(env.SESSION_IDLE_TIMEOUT_MS),
+    keyLookupsPerMinute: Number(env.KEY_LOOKUPS_PER_MINUTE || 30),
+    trustProxy: truthy(env.TRUST_PROXY),
     publicHost: env.PUBLIC_HOST || '',
+    publicXdebugPort: Number(env.XDEBUG_PUBLIC_PORT || 0),
+    publicIdePort: Number(env.IDE_PUBLIC_PORT || 0),
     log: truthy(env.QUIET) ? () => {} : log,
   });
   const ports = await server.start();
   log(`open-xdebug-cloud ${pkg.version}`);
   log(`xdebug port ${ports.xdebug}, ide port ${ports.ide} (${tlsOpts ? 'TLS' : 'plain TCP'}), http port ${ports.http ?? 'off'}`);
   if (tlsOpts) log(`TLS fingerprint (SHA-256): ${tlsOpts.fingerprint}`);
-  log(allowed.length ? `${allowed.length} allowed key(s) configured` : 'any key accepted (set ALLOWED_KEYS to restrict)');
+  if (allowed.length) {
+    log(`${allowed.length} allowed key(s) configured`);
+  } else {
+    log('WARNING: ALLOWED_KEYS is not set, so this relay accepts ANY key.');
+    log('WARNING: anyone who can reach ports 9020/9021 can use it to relay debug sessions.');
+    log('WARNING: set ALLOWED_KEYS=key1,key2 unless the ports are firewalled to hosts you trust.');
+  }
 
   const shutdown = async (sig) => {
     log(`${sig} received, shutting down`);
@@ -133,6 +146,27 @@ function runBridge(argv) {
   process.on('SIGTERM', () => { bridge.stop(); process.exit(0); });
 }
 
+/** Probes the local relay: GET /health, or a TCP connect when HTTP is off. */
+function runHealthcheck() {
+  const env = process.env;
+  const fail = (why) => { console.error(`unhealthy: ${why}`); process.exit(1); };
+  const timer = setTimeout(() => fail('timed out'), 4000);
+  if (env.HTTP_PORT === 'off') {
+    const sock = require('node:net').connect(Number(env.XDEBUG_PORT || 9020), '127.0.0.1');
+    sock.once('connect', () => { sock.destroy(); clearTimeout(timer); process.exit(0); });
+    sock.once('error', (err) => fail(err.message));
+    return;
+  }
+  require('node:http')
+    .get({ host: '127.0.0.1', port: Number(env.HTTP_PORT || 8080), path: '/health' }, (res) => {
+      res.resume();
+      clearTimeout(timer);
+      if (res.statusCode === 200) process.exit(0);
+      fail(`HTTP ${res.statusCode}`);
+    })
+    .once('error', (err) => fail(err.message));
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   switch (cmd) {
@@ -149,6 +183,8 @@ async function main() {
       if (!looksLikeCloudId(rest[0])) console.error('note: not UUID-shaped, so this only works via xdebug.cloud_id (not as a trigger value)');
       return;
     }
+    case 'healthcheck':
+      return runHealthcheck();
     case '-v':
     case '--version':
       console.log(pkg.version);

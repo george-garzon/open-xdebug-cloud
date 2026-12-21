@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0]
+
+First public release.
+
+### Added
+
+- DBGp relay that speaks the Xdebug Cloud protocol (`cloudinit` / `cloudstop`), routing sessions by `xdebug:userid` (native cloud mode) or `idekey` (bridge mode).
+- `oxc bridge`: connects any IDE listening locally (PhpStorm, VS Code, …) to the relay, with a connection pool for concurrent requests.
+- TLS on the IDE port with a generated self-signed certificate, pinned by the bridge by SHA-256 fingerprint. Bring-your-own certificate supported.
+- `ALLOWED_KEYS` allowlist, and a startup warning when it is not set.
+- Limits: unidentified connections on both ports (`MAX_PENDING_XDEBUG`), idle IDE connections per key, and per-client rate limiting of `/api/status?key=` lookups (`KEY_LOOKUPS_PER_MINUTE`, `TRUST_PROXY`).
+- Idle debug sessions are closed after `SESSION_IDLE_TIMEOUT_MS` (default 1 hour).
+- Status page with setup snippets, `/health`, `/api/status` and Prometheus `/metrics`.
+- `oxc healthcheck` for Docker health checks; works with any `HTTP_PORT`, including `off`.
+- Docker image and Coolify-ready `docker-compose.yml`.
+- launchd and systemd examples for running the bridge in the background (`contrib/`).
+- End-to-end tests against real PHP + Xdebug 3.1 to 3.5 in Docker.
+
+[Unreleased]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/george-garzon/open-xdebug-cloud/releases/tag/v0.1.0

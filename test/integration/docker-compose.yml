@@ -1,0 +1,29 @@
+# Real PHP + Xdebug against the relay. Driven by test/integration/run.js
+# (npm run test:integration); not meant to be started by hand.
+name: oxc-integration
+services:
+  relay:
+    build: ../..
+    environment:
+      - PUBLIC_HOST=relay
+      - SESSION_IDLE_TIMEOUT_MS=60000
+    ports:
+      - "127.0.0.1:${OXC_IT_XDEBUG_PORT:-19020}:9020"
+      - "127.0.0.1:${OXC_IT_IDE_PORT:-19021}:9021"
+      - "127.0.0.1:${OXC_IT_HTTP_PORT:-18080}:8080"
+    networks:
+      default:
+        aliases:
+          # Native cloud mode: Xdebug dials <letter>.cloud.xdebug.com for its cloud_id.
+          # run.js uses cloud id 7a1f0c52-3c4e-4d6b-9a8f-2b1e5d0c9f31, whose host is p.
+          - p.cloud.xdebug.com
+
+  php:
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.3}
+        XDEBUG_VERSION: ${XDEBUG_VERSION:-}
+    profiles: ["run"]
+    depends_on: [relay]

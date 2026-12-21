@@ -37,7 +37,14 @@ class RelayServer extends EventEmitter {
       initTimeoutMs: 10_000,
       maxListenersPerKey: 16,
       maxPendingIde: 2048,
+      maxPendingXdebug: 1024,
+      sessionIdleTimeoutMs: 3_600_000, // 0 disables
+      keyLookupsPerMinute: 30,
+      trustProxy: false,
       publicHost: '',
+      // Ports clients should use, when they differ from the listening ports (e.g. Docker remaps).
+      publicXdebugPort: 0,
+      publicIdePort: 0,
       log: () => {},
       ...opts,
     };
@@ -46,8 +53,11 @@ class RelayServer extends EventEmitter {
     this.listeners = new Map();
     this.sessions = new Set();
     this.pendingIde = 0;
+    this.pendingXdebug = 0;
+    /** @type {Map<string, {count: number, resetAt: number}>} */
+    this.lookups = new Map();
     this.startedAt = Date.now();
-    this.stats = { sessionsTotal: 0, unroutedTotal: 0 };
+    this.stats = { sessionsTotal: 0, unroutedTotal: 0, rejectedTotal: 0, idleTimeoutsTotal: 0 };
     this.servers = [];
   }
 
@@ -72,11 +82,16 @@ class RelayServer extends EventEmitter {
       ide: await listen(this.ideServer, this.opts.idePort),
       http: this.httpServer ? await listen(this.httpServer, this.opts.httpPort) : null,
     };
+    this.lookupSweep = setInterval(() => {
+      const now = Date.now();
+      for (const [ip, e] of this.lookups) if (e.resetAt <= now) this.lookups.delete(ip);
+    }, 60_000).unref();
     this.servers = [this.xdebugServer, this.ideServer, this.httpServer].filter(Boolean);
     return this.ports;
   }
 
   async stop() {
+    clearInterval(this.lookupSweep);
     for (const set of this.listeners.values()) for (const c of set) c.sock.destroy();
     for (const s of this.sessions) { s.a.destroy(); s.b.destroy(); }
     this.listeners.clear();
@@ -96,6 +111,7 @@ class RelayServer extends EventEmitter {
     const remote = `${sock.remoteAddress}:${sock.remotePort}`;
     if (this.pendingIde >= this.opts.maxPendingIde) {
       this.log(`ide ${remote}: too many connections, refusing`);
+      this.stats.rejectedTotal++;
       sock.destroy();
       return;
     }
@@ -137,6 +153,7 @@ class RelayServer extends EventEmitter {
     if (name === 'cloudinit') {
       if (!this._allowed(key)) {
         this.log(`ide ${conn.remote}: rejected key`);
+        this.stats.rejectedTotal++;
         reply({ code: 401, message: 'Unknown or disallowed key' });
         conn.sock.end();
         return;
@@ -198,13 +215,23 @@ class RelayServer extends EventEmitter {
 
   _onXdebug(sock) {
     const remote = `${sock.remoteAddress}:${sock.remotePort}`;
+    sock.on('error', (err) => this.log(`xdebug ${remote}: ${err.message}`));
+    if (this.pendingXdebug >= this.opts.maxPendingXdebug) {
+      this.log(`xdebug ${remote}: too many unidentified connections, refusing`);
+      this.stats.rejectedTotal++;
+      sock.destroy();
+      return;
+    }
+    // Counts connections that have not sent their init packet yet.
+    this.pendingXdebug++;
+    let pending = true;
+    const settle = () => { if (pending) { pending = false; this.pendingXdebug--; } };
     sock.setNoDelay(true);
     sock.setKeepAlive(true, 30_000);
-    sock.on('error', (err) => this.log(`xdebug ${remote}: ${err.message}`));
 
     const parser = new FrameParser();
     const timer = setTimeout(() => { this.log(`xdebug ${remote}: no init packet, closing`); sock.destroy(); }, this.opts.initTimeoutMs);
-    sock.on('close', () => clearTimeout(timer));
+    sock.on('close', () => { clearTimeout(timer); settle(); });
 
     const onData = (chunk) => {
       let frames;
@@ -217,6 +244,7 @@ class RelayServer extends EventEmitter {
       }
       if (!frames.length) return;
       clearTimeout(timer);
+      settle();
       sock.off('data', onData);
       sock.pause();
       const pending = Buffer.concat([...frames.map((f) => f.raw), parser.rest()]);
@@ -234,6 +262,7 @@ class RelayServer extends EventEmitter {
     }
     if (!this._allowed(key)) {
       this.log(`xdebug ${remote}: key not allowed, closing`);
+      this.stats.rejectedTotal++;
       sock.destroy();
       return;
     }
@@ -277,6 +306,13 @@ class RelayServer extends EventEmitter {
     };
     xsock.on('close', end('xdebug'));
     isock.on('close', end('ide'));
+    // Piped bytes count as activity on both sockets, so one timer covers both directions.
+    if (this.opts.sessionIdleTimeoutMs > 0) {
+      xsock.setTimeout(this.opts.sessionIdleTimeoutMs, () => {
+        this.stats.idleTimeoutsTotal++;
+        end('idle timeout')();
+      });
+    }
   }
 
   // -------------------------------------------------------------------- HTTP
@@ -295,6 +331,7 @@ class RelayServer extends EventEmitter {
       activeSessions: this.sessions.size,
       sessionsTotal: this.stats.sessionsTotal,
       unroutedTotal: this.stats.unroutedTotal,
+      rejectedTotal: this.stats.rejectedTotal,
     };
     if (key !== undefined) out.key = { listening: this.listeners.has(key), idle: this.listeners.get(key)?.size ?? 0 };
     return out;
@@ -313,15 +350,69 @@ class RelayServer extends EventEmitter {
     };
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'method not allowed\n');
     if (url.pathname === '/health' || url.pathname === '/healthz') return send(200, 'application/json', '{"status":"ok"}\n');
+    if (url.pathname === '/metrics') return send(200, 'text/plain; version=0.0.4', this.metrics());
     if (url.pathname === '/api/status') {
       const key = url.searchParams.get('key') ?? undefined;
+      if (key !== undefined && !this._lookupAllowed(this._clientIp(req))) {
+        return send(429, 'application/json', '{"error":"too many key lookups, try again in a minute"}\n');
+      }
       return send(200, 'application/json', JSON.stringify(this.status(key), null, 2) + '\n');
     }
     if (url.pathname === '/') {
       const host = this.opts.publicHost || (req.headers.host || 'localhost').replace(/:\d+$/, '');
-      return send(200, 'text/html; charset=utf-8', renderStatusPage({ host, status: this.status() }));
+      return send(200, 'text/html; charset=utf-8', renderStatusPage({ host, status: this._publicStatus() }));
     }
     send(404, 'text/plain', 'not found\n');
+  }
+
+  /** Status as clients see it: ports replaced by the public ones, if configured. */
+  _publicStatus() {
+    const s = this.status();
+    s.ports = {
+      xdebug: this.opts.publicXdebugPort || s.ports.xdebug,
+      ide: this.opts.publicIdePort || s.ports.ide,
+    };
+    return s;
+  }
+
+  _clientIp(req) {
+    if (this.opts.trustProxy) {
+      const fwd = req.headers['x-forwarded-for'];
+      if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+    }
+    return req.socket.remoteAddress || '';
+  }
+
+  /** Fixed-window rate limit for `/api/status?key=`, so keys can't be probed in bulk. */
+  _lookupAllowed(ip) {
+    const limit = this.opts.keyLookupsPerMinute;
+    if (!(limit > 0)) return true;
+    const now = Date.now();
+    let e = this.lookups.get(ip);
+    if (!e || e.resetAt <= now) {
+      e = { count: 0, resetAt: now + 60_000 };
+      this.lookups.set(ip, e);
+    }
+    return ++e.count <= limit;
+  }
+
+  /** Prometheus text exposition format. Counts only, never keys. */
+  metrics() {
+    const s = this.status();
+    const lines = [];
+    const metric = (name, type, help, value) => {
+      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, `${name} ${value}`);
+    };
+    metric('oxc_uptime_seconds', 'gauge', 'Seconds since the relay started.', s.uptimeSeconds);
+    metric('oxc_keys_listening', 'gauge', 'Keys with at least one idle IDE connection.', s.keysListening);
+    metric('oxc_idle_ide_connections', 'gauge', 'Registered IDE connections waiting for a session.', s.idleConnections);
+    metric('oxc_active_sessions', 'gauge', 'Debug sessions currently relayed.', s.activeSessions);
+    metric('oxc_pending_xdebug_connections', 'gauge', 'Xdebug connections that have not sent init yet.', this.pendingXdebug);
+    metric('oxc_sessions_total', 'counter', 'Debug sessions relayed since start.', s.sessionsTotal);
+    metric('oxc_unrouted_total', 'counter', 'Xdebug connections dropped because no IDE was listening.', s.unroutedTotal);
+    metric('oxc_rejected_total', 'counter', 'Connections refused (disallowed key or connection limit).', s.rejectedTotal);
+    metric('oxc_idle_timeouts_total', 'counter', 'Sessions closed by the idle timeout.', this.stats.idleTimeoutsTotal);
+    return lines.join('\n') + '\n';
   }
 }
 

@@ -4,3 +4,6 @@ data
 test
 *.md
 !README.md
+.github
+contrib
+docs

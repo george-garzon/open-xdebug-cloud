@@ -68,7 +68,7 @@ function renderStatusPage({ host, status }) {
     <button role="tab" data-tab="native">Native cloud mode</button>
   </div>
   <div id="out"></div>
-  <p class="note" style="margin-top:28px">JSON status: <a href="/api/status">/api/status</a> (add <code>?key=…</code> to check whether your IDE is registered). Health check: <a href="/health">/health</a>.</p>
+  <p class="note" style="margin-top:28px">JSON status: <a href="/api/status">/api/status</a> (add <code>?key=…</code> to check whether your IDE is registered). Health check: <a href="/health">/health</a>. Prometheus: <a href="/metrics">/metrics</a>.</p>
 </main>
 <script>
 const C = ${data};

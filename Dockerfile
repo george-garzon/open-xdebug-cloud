@@ -21,7 +21,7 @@ VOLUME ["/data"]
 EXPOSE 9020 9021 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1
+  CMD ["node", "/app/bin/oxc.js", "healthcheck"]
 
 ENTRYPOINT ["/sbin/tini", "--", "node", "/app/bin/oxc.js"]
 CMD ["server"]

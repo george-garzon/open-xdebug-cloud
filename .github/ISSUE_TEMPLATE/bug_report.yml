@@ -1,0 +1,51 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Don't paste your debug keys.** Relay logs already mask them; replace any full key with `oxc-…`.
+        For security problems, use a [private report](../security/advisories/new) instead.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - Bridge mode (oxc bridge)
+        - Native cloud mode (xdebug.cloud_id / xdebugCloudToken)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Relevant php.ini / XDEBUG_CONFIG, bridge command, IDE settings.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: "open-xdebug-cloud 0.1.0, PHP 8.3, Xdebug 3.4.2, PhpStorm 2026.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: Where does the relay run?
+      options:
+        - Coolify
+        - docker compose
+        - npm start / node
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relay logs, bridge output, and if possible the Xdebug log (`xdebug.log=/tmp/xdebug.log`, `xdebug.log_level=10`).
+      render: text

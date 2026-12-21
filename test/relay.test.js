@@ -264,3 +264,117 @@ test('garbage on the Xdebug port is dropped; http status works', async () => {
     await relay.stop();
   }
 });
+
+test('unidentified Xdebug connections are capped', async () => {
+  const relay = await startRelay({ maxPendingXdebug: 2 });
+  const socks = [];
+  try {
+    for (let i = 0; i < 2; i++) {
+      const s = net.connect(relay.ports.xdebug, '127.0.0.1');
+      await once(s, 'connect');
+      socks.push(s);
+    }
+    await waitFor(() => relay.pendingXdebug === 2);
+    const third = net.connect(relay.ports.xdebug, '127.0.0.1');
+    socks.push(third);
+    await closed(third);
+    assert.equal(relay.stats.rejectedTotal, 1);
+
+    // Sending init frees the slot, even when the session is not routed.
+    socks[0].write(dbgp.buildFrame(initXml('idekey="nobody"')));
+    await waitFor(() => relay.pendingXdebug === 1);
+    socks[1].destroy();
+    await waitFor(() => relay.pendingXdebug === 0);
+  } finally {
+    socks.forEach((s) => s.destroy());
+    await relay.stop();
+  }
+});
+
+test('idle sessions are closed after SESSION_IDLE_TIMEOUT_MS', async () => {
+  const relay = await startRelay({ sessionIdleTimeoutMs: 150 });
+  try {
+    const ide = await nativeIde(relay.ports.ide, 'idle-key');
+    const x = await fakeXdebug(relay.ports.xdebug, 'idekey="idle-key"');
+    await ide.next(); // init
+    // Activity keeps the session alive past the timeout.
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 80));
+      ide.sock.write(`status -i ${i}\0`);
+      await x.answerOne();
+      await ide.next();
+    }
+    assert.equal(relay.sessions.size, 1);
+    await Promise.all([closed(x.sock), closed(ide.sock)]);
+    assert.equal(relay.stats.idleTimeoutsTotal, 1);
+  } finally {
+    await relay.stop();
+  }
+});
+
+test('key lookups on /api/status are rate limited; /metrics has no keys', async () => {
+  const relay = await startRelay({ keyLookupsPerMinute: 3 });
+  const base = `http://127.0.0.1:${relay.ports.http}`;
+  try {
+    const codes = [];
+    for (let i = 0; i < 4; i++) codes.push((await fetch(`${base}/api/status?key=k${i}`)).status);
+    assert.deepEqual(codes, [200, 200, 200, 429]);
+    // Plain status (no key) is not limited.
+    assert.equal((await fetch(`${base}/api/status`)).status, 200);
+
+    const ide = await nativeIde(relay.ports.ide, 'secret-metrics-key');
+    await waitFor(() => relay.listeners.size === 1);
+    const res = await fetch(`${base}/metrics`);
+    assert.match(res.headers.get('content-type'), /^text\/plain/);
+    const body = await res.text();
+    assert.match(body, /^oxc_idle_ide_connections 1$/m);
+    assert.match(body, /^# TYPE oxc_sessions_total counter$/m);
+    assert.doesNotMatch(body, /secret-metrics-key/);
+    ide.sock.destroy();
+  } finally {
+    await relay.stop();
+  }
+});
+
+test('trustProxy rate-limits per X-Forwarded-For client', async () => {
+  const relay = await startRelay({ keyLookupsPerMinute: 1, trustProxy: true });
+  const url = `http://127.0.0.1:${relay.ports.http}/api/status?key=x`;
+  try {
+    const get = (ip) => fetch(url, { headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } }).then((r) => r.status);
+    assert.equal(await get('203.0.113.1'), 200);
+    assert.equal(await get('203.0.113.1'), 429);
+    assert.equal(await get('203.0.113.2'), 200);
+  } finally {
+    await relay.stop();
+  }
+});
+
+test('oxc healthcheck reflects the relay state', async () => {
+  const { execFile } = require('node:child_process');
+  const cli = path.join(__dirname, '..', 'bin', 'oxc.js');
+  const run = (env) => new Promise((resolve) => {
+    execFile(process.execPath, [cli, 'healthcheck'], { env: { ...process.env, ...env } }, (err) => resolve(err ? err.code : 0));
+  });
+  const relay = await startRelay();
+  try {
+    assert.equal(await run({ HTTP_PORT: String(relay.ports.http) }), 0);
+    assert.equal(await run({ HTTP_PORT: 'off', XDEBUG_PORT: String(relay.ports.xdebug) }), 0);
+  } finally {
+    await relay.stop();
+  }
+  assert.equal(await run({ HTTP_PORT: String(relay.ports.http) }), 1);
+});
+
+test('status page shows public ports when they differ from listening ports', async () => {
+  const relay = await startRelay({ publicXdebugPort: 9120, publicIdePort: 9121, publicHost: 'relay.test' });
+  try {
+    const page = await (await fetch(`http://127.0.0.1:${relay.ports.http}/`)).text();
+    assert.match(page, /relay\.test:9120/);
+    assert.match(page, /"idePort":9121/);
+    // The JSON API still reports the real listening ports.
+    const st = await (await fetch(`http://127.0.0.1:${relay.ports.http}/api/status`)).json();
+    assert.equal(st.ports.xdebug, relay.ports.xdebug);
+  } finally {
+    await relay.stop();
+  }
+});

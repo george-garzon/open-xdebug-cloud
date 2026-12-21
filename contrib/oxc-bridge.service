@@ -1,0 +1,31 @@
+# Linux: run the oxc bridge as a systemd *user* service.
+#
+#   mkdir -p ~/.config/systemd/user ~/.config/oxc
+#   cp contrib/oxc-bridge.service ~/.config/systemd/user/
+#   cat > ~/.config/oxc/bridge.env <<'EOF'
+#   OXC_SERVER=xdebug.example.com
+#   OXC_KEY=oxc-your-key
+#   OXC_FINGERPRINT=AB:CD:...
+#   EOF
+#   chmod 600 ~/.config/oxc/bridge.env
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now oxc-bridge
+#
+# Logs: journalctl --user -u oxc-bridge -f
+#
+# If `oxc` is not on systemd's PATH (e.g. installed with nvm), put the full
+# path from `which oxc` in ExecStart.
+
+[Unit]
+Description=open-xdebug-cloud bridge (relay -> local IDE)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/oxc/bridge.env
+ExecStart=/usr/bin/env oxc bridge
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

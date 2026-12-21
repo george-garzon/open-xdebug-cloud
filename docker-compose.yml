@@ -15,6 +15,14 @@ services:
       # Optional: bring your own certificate (mount it and point these at it).
       - TLS_CERT_FILE=${TLS_CERT_FILE:-}
       - TLS_KEY_FILE=${TLS_KEY_FILE:-}
+      # Port 8080 is only reachable through Coolify's proxy, so trust X-Forwarded-For
+      # for per-client rate limiting. Set to false if you publish 8080 directly.
+      - TRUST_PROXY=${TRUST_PROXY:-true}
+      # Close a debug session after this long with no traffic (0 disables).
+      - SESSION_IDLE_TIMEOUT_MS=${SESSION_IDLE_TIMEOUT_MS:-3600000}
+      # Published ports, so the status page snippets show the right ones.
+      - XDEBUG_PUBLIC_PORT=${XDEBUG_PUBLIC_PORT:-9020}
+      - IDE_PUBLIC_PORT=${IDE_PUBLIC_PORT:-9021}
     ports:
       # Raw TCP: these bypass Coolify's HTTP proxy and must be published directly.
       - "${XDEBUG_PUBLIC_PORT:-9020}:9020" # Xdebug (PHP) connects here
@@ -24,7 +32,7 @@ services:
     volumes:
       - relay-data:/data # keeps the generated TLS cert (and its fingerprint) stable
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      test: ["CMD", "node", "/app/bin/oxc.js", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3

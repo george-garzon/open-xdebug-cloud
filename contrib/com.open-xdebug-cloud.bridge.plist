@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  macOS: run the oxc bridge in the background at login.
+
+  1. Replace the placeholders below:
+       NODE_PATH_HERE  -> output of `which node`
+       OXC_PATH_HERE   -> output of `which oxc`  (after `npm install -g open-xdebug-cloud`)
+       and the OXC_* values.
+  2. cp contrib/com.open-xdebug-cloud.bridge.plist ~/Library/LaunchAgents/
+  3. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.open-xdebug-cloud.bridge.plist
+
+  Logs: /tmp/oxc-bridge.log
+  Stop: launchctl bootout gui/$(id -u)/com.open-xdebug-cloud.bridge
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.open-xdebug-cloud.bridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>NODE_PATH_HERE</string>
+    <string>OXC_PATH_HERE</string>
+    <string>bridge</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OXC_SERVER</key>
+    <string>xdebug.example.com</string>
+    <key>OXC_KEY</key>
+    <string>oxc-your-key</string>
+    <key>OXC_FINGERPRINT</key>
+    <string>AB:CD:...</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- The bridge retries lost relay connections itself; this restarts it after a fatal error. -->
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>StandardOutPath</key>
+  <string>/tmp/oxc-bridge.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/oxc-bridge.log</string>
+</dict>
+</plist>
