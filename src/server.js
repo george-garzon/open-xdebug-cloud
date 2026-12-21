@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const net = require('node:net');
 const tls = require('node:tls');
 const http = require('node:http');
@@ -40,7 +41,14 @@ class RelayServer extends EventEmitter {
       maxPendingXdebug: 1024,
       sessionIdleTimeoutMs: 3_600_000, // 0 disables
       keyLookupsPerMinute: 30,
-      trustProxy: false,
+      // Reverse proxies in front of the HTTP port (0 = none). Each appends the address it
+      // received the connection from to X-Forwarded-For, so the client is the entry
+      // `trustProxy` places from the right. Entries further left are client-supplied.
+      trustProxy: 0,
+      // HTTP basic auth for /, /api/status and /metrics (/health stays open). Off when no password.
+      statusUser: 'admin',
+      statusPassword: '',
+      authFailuresPerMinute: 10,
       publicHost: '',
       // Ports clients should use, when they differ from the listening ports (e.g. Docker remaps).
       publicXdebugPort: 0,
@@ -56,6 +64,8 @@ class RelayServer extends EventEmitter {
     this.pendingXdebug = 0;
     /** @type {Map<string, {count: number, resetAt: number}>} */
     this.lookups = new Map();
+    /** @type {Map<string, {count: number, resetAt: number}>} failed status-page logins per client */
+    this.authFailures = new Map();
     this.startedAt = Date.now();
     this.stats = { sessionsTotal: 0, unroutedTotal: 0, rejectedTotal: 0, idleTimeoutsTotal: 0 };
     this.servers = [];
@@ -84,7 +94,9 @@ class RelayServer extends EventEmitter {
     };
     this.lookupSweep = setInterval(() => {
       const now = Date.now();
-      for (const [ip, e] of this.lookups) if (e.resetAt <= now) this.lookups.delete(ip);
+      for (const map of [this.lookups, this.authFailures]) {
+        for (const [ip, e] of map) if (e.resetAt <= now) map.delete(ip);
+      }
     }, 60_000).unref();
     this.servers = [this.xdebugServer, this.ideServer, this.httpServer].filter(Boolean);
     return this.ports;
@@ -350,6 +362,18 @@ class RelayServer extends EventEmitter {
     };
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'method not allowed\n');
     if (url.pathname === '/health' || url.pathname === '/healthz') return send(200, 'application/json', '{"status":"ok"}\n');
+    if (this.opts.statusPassword) {
+      const ip = this._clientIp(req);
+      if (this._peek(this.authFailures, ip) >= this.opts.authFailuresPerMinute) {
+        return send(429, 'text/plain', 'too many failed logins, try again in a minute\n');
+      }
+      const auth = this._checkAuth(req.headers.authorization);
+      if (auth !== true) {
+        if (auth === false) this._hit(this.authFailures, ip);
+        res.setHeader('www-authenticate', 'Basic realm="open-xdebug-cloud", charset="UTF-8"');
+        return send(401, 'text/plain', 'authentication required\n');
+      }
+    }
     if (url.pathname === '/metrics') return send(200, 'text/plain; version=0.0.4', this.metrics());
     if (url.pathname === '/api/status') {
       const key = url.searchParams.get('key') ?? undefined;
@@ -376,9 +400,11 @@ class RelayServer extends EventEmitter {
   }
 
   _clientIp(req) {
-    if (this.opts.trustProxy) {
-      const fwd = req.headers['x-forwarded-for'];
-      if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+    const hops = Number(this.opts.trustProxy) || 0;
+    const fwd = req.headers['x-forwarded-for'];
+    if (hops > 0 && typeof fwd === 'string') {
+      const list = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+      if (list.length) return list[Math.max(0, list.length - hops)];
     }
     return req.socket.remoteAddress || '';
   }
@@ -387,13 +413,41 @@ class RelayServer extends EventEmitter {
   _lookupAllowed(ip) {
     const limit = this.opts.keyLookupsPerMinute;
     if (!(limit > 0)) return true;
+    return this._hit(this.lookups, ip) <= limit;
+  }
+
+  /** Counts one event for ip in a fixed one-minute window; returns the count. */
+  _hit(map, ip) {
     const now = Date.now();
-    let e = this.lookups.get(ip);
+    let e = map.get(ip);
     if (!e || e.resetAt <= now) {
       e = { count: 0, resetAt: now + 60_000 };
-      this.lookups.set(ip, e);
+      map.set(ip, e);
     }
-    return ++e.count <= limit;
+    return ++e.count;
+  }
+
+  /** Current count for ip in its window, without counting. */
+  _peek(map, ip) {
+    const e = map.get(ip);
+    return e && e.resetAt > Date.now() ? e.count : 0;
+  }
+
+  /**
+   * Checks an Authorization header against statusUser/statusPassword.
+   * Returns true (ok), false (wrong credentials) or null (no credentials sent).
+   */
+  _checkAuth(header) {
+    const m = /^Basic\s+([A-Za-z0-9+/=]+)\s*$/i.exec(header || '');
+    if (!m) return null;
+    const decoded = Buffer.from(m[1], 'base64').toString('utf8');
+    const colon = decoded.indexOf(':');
+    if (colon < 0) return false;
+    // Compare digests so the comparison is constant-time regardless of length.
+    const digest = (s) => crypto.createHash('sha256').update(s, 'utf8').digest();
+    const userOk = crypto.timingSafeEqual(digest(decoded.slice(0, colon)), digest(this.opts.statusUser));
+    const passOk = crypto.timingSafeEqual(digest(decoded.slice(colon + 1)), digest(this.opts.statusPassword));
+    return userOk && passOk;
   }
 
   /** Prometheus text exposition format. Counts only, never keys. */

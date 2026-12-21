@@ -336,16 +336,27 @@ test('key lookups on /api/status are rate limited; /metrics has no keys', async 
   }
 });
 
-test('trustProxy rate-limits per X-Forwarded-For client', async () => {
-  const relay = await startRelay({ keyLookupsPerMinute: 1, trustProxy: true });
+test('trustProxy takes the client from the right of X-Forwarded-For, so it cannot be forged', async () => {
+  const relay = await startRelay({ keyLookupsPerMinute: 1, trustProxy: 1 });
   const url = `http://127.0.0.1:${relay.ports.http}/api/status?key=x`;
   try {
-    const get = (ip) => fetch(url, { headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } }).then((r) => r.status);
+    // The proxy appends the real client (203.0.113.1); anything left of it came from the client.
+    const get = (xff) => fetch(url, { headers: { 'x-forwarded-for': xff } }).then((r) => r.status);
     assert.equal(await get('203.0.113.1'), 200);
-    assert.equal(await get('203.0.113.1'), 429);
+    assert.equal(await get('198.51.100.7, 203.0.113.1'), 429); // forged entry doesn't reset the limit
+    assert.equal(await get('198.51.100.8, 203.0.113.1'), 429);
     assert.equal(await get('203.0.113.2'), 200);
   } finally {
     await relay.stop();
+  }
+  const twoHops = await startRelay({ trustProxy: 2 });
+  const req = (xff) => ({ headers: { 'x-forwarded-for': xff }, socket: { remoteAddress: '10.0.0.2' } });
+  try {
+    assert.equal(twoHops._clientIp(req('forged, 203.0.113.9, 172.70.1.1')), '203.0.113.9');
+    assert.equal(twoHops._clientIp(req('203.0.113.9')), '203.0.113.9');
+    assert.equal(twoHops._clientIp({ headers: {}, socket: { remoteAddress: '10.0.0.2' } }), '10.0.0.2');
+  } finally {
+    await twoHops.stop();
   }
 });
 
@@ -409,4 +420,44 @@ test('describeError expands AggregateError', () => {
   ], '');
   assert.equal(describeError(err), 'ETIMEDOUT [2606:4700::1]:9021, ETIMEDOUT 104.21.0.1:9021');
   assert.equal(describeError(Object.assign(new Error('boom'), { code: 'X' })), 'boom');
+});
+
+test('STATUS_PASSWORD protects the status page, API and metrics, not /health', async () => {
+  const relay = await startRelay({ statusPassword: 's3cret', authFailuresPerMinute: 3 });
+  const base = `http://127.0.0.1:${relay.ports.http}`;
+  const basic = (user, pass) => ({ authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}` });
+  try {
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+
+    for (const path of ['/', '/api/status', '/metrics', '/nope']) {
+      const res = await fetch(base + path);
+      assert.equal(res.status, 401, path);
+      assert.match(res.headers.get('www-authenticate'), /^Basic realm="open-xdebug-cloud"/);
+    }
+    // Requests without credentials don't count as failed logins.
+    assert.equal(relay._peek(relay.authFailures, '127.0.0.1'), 0);
+
+    const ok = await fetch(`${base}/api/status`, { headers: basic('admin', 's3cret') });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).status, 'ok');
+    assert.equal((await fetch(`${base}/`, { headers: basic('admin', 's3cret') })).status, 200);
+
+    assert.equal((await fetch(`${base}/`, { headers: basic('admin', 'wrong') })).status, 401);
+    assert.equal((await fetch(`${base}/`, { headers: basic('root', 's3cret') })).status, 401);
+    assert.equal((await fetch(`${base}/`, { headers: { authorization: 'Basic bm9jb2xvbg==' } })).status, 401); // "nocolon"
+    // Three failures: further attempts are refused, even with the right password, until the window resets.
+    assert.equal((await fetch(`${base}/`, { headers: basic('admin', 's3cret') })).status, 429);
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+  } finally {
+    await relay.stop();
+  }
+});
+
+test('without STATUS_PASSWORD the status page stays public', async () => {
+  const relay = await startRelay();
+  try {
+    assert.equal((await fetch(`http://127.0.0.1:${relay.ports.http}/`)).status, 200);
+  } finally {
+    await relay.stop();
+  }
 });

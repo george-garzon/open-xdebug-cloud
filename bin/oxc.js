@@ -67,7 +67,9 @@ async function runServer() {
     maxPendingXdebug: Number(env.MAX_PENDING_XDEBUG || 1024),
     sessionIdleTimeoutMs: env.SESSION_IDLE_TIMEOUT_MS === undefined ? 3_600_000 : Number(env.SESSION_IDLE_TIMEOUT_MS),
     keyLookupsPerMinute: Number(env.KEY_LOOKUPS_PER_MINUTE || 30),
-    trustProxy: truthy(env.TRUST_PROXY),
+    trustProxy: /^\d+$/.test(env.TRUST_PROXY || '') ? Number(env.TRUST_PROXY) : truthy(env.TRUST_PROXY) ? 1 : 0,
+    statusUser: env.STATUS_USER || 'admin',
+    statusPassword: env.STATUS_PASSWORD || '',
     publicHost: env.PUBLIC_HOST || '',
     publicXdebugPort: Number(env.XDEBUG_PUBLIC_PORT || 0),
     publicIdePort: Number(env.IDE_PUBLIC_PORT || 0),
@@ -75,6 +77,9 @@ async function runServer() {
   });
   const ports = await server.start();
   log(`open-xdebug-cloud ${pkg.version}`);
+  if (ports.http && !env.STATUS_PASSWORD) {
+    log('status page, /api/status and /metrics are public (set STATUS_PASSWORD to require a login)');
+  }
   log(`xdebug port ${ports.xdebug}, ide port ${ports.ide} (${tlsOpts ? 'TLS' : 'plain TCP'}), http port ${ports.http ?? 'off'}`);
   if (tlsOpts) log(`TLS fingerprint (SHA-256): ${tlsOpts.fingerprint}`);
   if (allowed.length) {

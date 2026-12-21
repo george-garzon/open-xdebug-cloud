@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `STATUS_PASSWORD` (and `STATUS_USER`, default `admin`): HTTP basic auth for the status page, `/api/status` and `/metrics`. `/health` stays open. Failed logins are limited to 10 per minute per client. The relay logs at startup when the status page is public.
+
+### Security
+
+- `TRUST_PROXY` took the client address from the leftmost `X-Forwarded-For` entry, which clients can forge, so the per-client rate limits could be bypassed. It now counts proxies from the right: `TRUST_PROXY` is the number of proxies in front of the relay (`true` = 1).
+
 ## [0.1.1]
 
 ### Fixed

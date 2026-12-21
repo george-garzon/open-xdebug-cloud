@@ -136,10 +136,12 @@ In this mode, Xdebug always dials port 9020, so keep the relay's public Xdebug p
 | `MAX_PENDING_XDEBUG` | 1024 | Xdebug connections allowed at once that haven't sent their `init` packet yet |
 | `SESSION_IDLE_TIMEOUT_MS` | 3600000 (1 h) | Close a debug session after this long with no traffic in either direction. `0` disables |
 | `KEY_LOOKUPS_PER_MINUTE` | 30 | Per-client limit for `/api/status?key=…`. `0` disables |
-| `TRUST_PROXY` | `false` (`true` in `docker-compose.yml`) | Use `X-Forwarded-For` to identify clients for the limit above. Only enable it behind a reverse proxy |
+| `TRUST_PROXY` | `false` (`true` in `docker-compose.yml`) | Number of reverse proxies in front of the HTTP port (`true` = 1), used to find the client's address in `X-Forwarded-For` for the rate limits. Only enable it behind a proxy. Don't count a CDN such as Cloudflare if the page is also reachable without it: a too-high value lets clients forge their address. Too low only makes clients behind the CDN share a limit |
+| `STATUS_PASSWORD` | (none: public) | Require HTTP basic auth for `/`, `/api/status` and `/metrics`. `/health` stays open for health checks. After 10 failed logins in a minute, a client is refused for the rest of that minute |
+| `STATUS_USER` | `admin` | Username for `STATUS_PASSWORD` |
 | `QUIET` | off | Disable logs |
 
-HTTP endpoints:
+HTTP endpoints (all but `/health` require a login when `STATUS_PASSWORD` is set):
 
 - `/`: status and setup page.
 - `/health`: liveness check. The image's `HEALTHCHECK` runs `oxc healthcheck`, which follows `HTTP_PORT` and falls back to a TCP check when HTTP is off.
@@ -151,6 +153,7 @@ HTTP endpoints:
 - Anyone who knows a key can register as its IDE or send it debug sessions. Use long random keys, and **set `ALLOWED_KEYS`** unless ports 9020/9021 are firewalled to hosts you trust. Without it, anyone can use your server as a relay.
 - The Xdebug port (9020) is plain TCP, because Xdebug can't speak TLS. Debug traffic between PHP and the relay can include source code and variable values. Keep the relay close to your PHP hosts, or restrict 9020 by firewall to their IPs.
 - The relay never stores session data, and its logs show only masked keys.
+- The status page shows no secrets (counts, host, ports and the certificate fingerprint, which every TLS client receives anyway), but you can hide it with `STATUS_PASSWORD`. Serve it over HTTPS, as Coolify does, so the password isn't sent in the clear.
 - Connection limits, the idle timeout and the rate limit on key lookups bound what an unauthenticated client can do. Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Compatibility
