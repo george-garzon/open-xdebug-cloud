@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - `STATUS_PASSWORD` (and `STATUS_USER`, default `admin`): HTTP basic auth for the status page, `/api/status` and `/metrics`. `/health` stays open. Failed logins are limited to 10 per minute per client. The relay logs at startup when the status page is public.
@@ -42,6 +44,7 @@ First public release.
 - launchd and systemd examples for running the bridge in the background (`contrib/`).
 - End-to-end tests against real PHP + Xdebug 3.1 to 3.5 in Docker.
 
-[Unreleased]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/george-garzon/open-xdebug-cloud/releases/tag/v0.1.0
