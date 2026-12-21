@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1]
+
 ### Fixed
 
 - The bridge logged an empty `relay connection error:` when every address of the relay's hostname failed (IPv4 and IPv6). It now shows each address with its error code, and a hint: firewall or proxied DNS for timeouts, relay not running for refused connections.
@@ -32,5 +34,6 @@ First public release.
 - launchd and systemd examples for running the bridge in the background (`contrib/`).
 - End-to-end tests against real PHP + Xdebug 3.1 to 3.5 in Docker.
 
-[Unreleased]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/george-garzon/open-xdebug-cloud/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/george-garzon/open-xdebug-cloud/releases/tag/v0.1.0
