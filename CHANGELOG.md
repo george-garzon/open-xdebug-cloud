@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The bridge logged an empty `relay connection error:` when every address of the relay's hostname failed (IPv4 and IPv6). It now shows each address with its error code, and a hint: firewall or proxied DNS for timeouts, relay not running for refused connections.
+
+### Documentation
+
+- README: a Cloudflare-proxied hostname cannot carry the raw TCP ports. Use a DNS-only record.
+
 ## [0.1.0]
 
 First public release.

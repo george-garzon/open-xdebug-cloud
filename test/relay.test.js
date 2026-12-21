@@ -378,3 +378,35 @@ test('status page shows public ports when they differ from listening ports', asy
     await relay.stop();
   }
 });
+
+test('bridge logs a readable error when the relay is unreachable', async () => {
+  // A port nobody listens on; "localhost" resolves to ::1 and 127.0.0.1, which
+  // makes Node report an AggregateError with an empty message.
+  const probe = net.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const port = probe.address().port;
+  await new Promise((r) => probe.close(r));
+
+  const logs = [];
+  const bridge = new Bridge({ host: 'localhost', port, key: 'k', insecure: true, log: (m) => logs.push(m) });
+  try {
+    bridge.start();
+    await waitFor(() => logs.some((m) => m.startsWith('relay connection error')));
+    const line = logs.find((m) => m.startsWith('relay connection error'));
+    assert.match(line, /ECONNREFUSED/);
+    assert.match(line, /nothing is listening on localhost:\d+/);
+    assert.doesNotMatch(line, /error: $/);
+  } finally {
+    bridge.stop();
+  }
+});
+
+test('describeError expands AggregateError', () => {
+  const { describeError } = require('../src/bridge');
+  const err = new AggregateError([
+    Object.assign(new Error('x'), { code: 'ETIMEDOUT', address: '2606:4700::1', port: 9021 }),
+    Object.assign(new Error('y'), { code: 'ETIMEDOUT', address: '104.21.0.1', port: 9021 }),
+  ], '');
+  assert.equal(describeError(err), 'ETIMEDOUT [2606:4700::1]:9021, ETIMEDOUT 104.21.0.1:9021');
+  assert.equal(describeError(Object.assign(new Error('boom'), { code: 'X' })), 'boom');
+});

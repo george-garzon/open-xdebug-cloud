@@ -7,6 +7,34 @@ const { FrameParser, rootElement } = require('./dbgp');
 const { normalizeFingerprint } = require('./certs');
 
 /**
+ * Readable text for a socket error. Connecting to a host with several
+ * addresses (IPv4 + IPv6) fails with an AggregateError whose message is empty,
+ * so fall back to the code and per-address errors.
+ */
+function describeError(err) {
+  const parts = [];
+  if (Array.isArray(err.errors) && err.errors.length) {
+    for (const e of err.errors) {
+      const where = e.address ? ` ${e.address.includes(':') ? `[${e.address}]` : e.address}:${e.port}` : '';
+      parts.push(`${e.code || e.message}${where}`);
+    }
+  }
+  const text = parts.length ? parts.join(', ') : err.message || err.code || String(err);
+  return text;
+}
+
+/** Likely cause for a failed connection to the relay, or ''. */
+function connectHint(err, host, port) {
+  const codes = new Set([err.code, ...(err.errors || []).map((e) => e.code)]);
+  if (codes.has('ETIMEDOUT')) {
+    return ` (port ${port} on ${host} is not reachable: check the server firewall, and that the DNS record is not proxied, e.g. by Cloudflare, which only passes HTTP; use a DNS-only record)`;
+  }
+  if (codes.has('ECONNREFUSED')) return ` (nothing is listening on ${host}:${port}: is the relay running, with port ${port} published?)`;
+  if (codes.has('ENOTFOUND')) return ` (cannot resolve ${host})`;
+  return '';
+}
+
+/**
  * Runs on the developer machine. Keeps `pool` outbound connections registered
  * with the relay for `key`; when a debug session arrives on one, it is piped
  * to the IDE listening locally (default 127.0.0.1:9003) and a fresh idle
@@ -156,7 +184,7 @@ class Bridge extends EventEmitter {
         if (err.code === 'ECONNREFUSED') {
           this.log(`IDE is not listening on ${this.opts.ideHost}:${this.opts.idePort} — start "listen for Xdebug" in your IDE. Session dropped.`);
         } else {
-          this.log(`IDE connection error: ${err.message}`);
+          this.log(`IDE connection error: ${describeError(err)}`);
         }
         sock.destroy();
       });
@@ -181,7 +209,9 @@ class Bridge extends EventEmitter {
         ));
         return;
       }
-      if (state !== 'session') this.log(`relay connection error: ${err.message}`);
+      if (state === 'session') return;
+      const hint = state === 'connecting' ? connectHint(err, host, port) : '';
+      this.log(`relay connection error: ${describeError(err)}${hint}`);
     });
     sock.on('close', () => {
       if (state === 'session' || this.stopped || !this.slots.has(slot)) return;
@@ -191,4 +221,4 @@ class Bridge extends EventEmitter {
   }
 }
 
-module.exports = { Bridge };
+module.exports = { Bridge, describeError };

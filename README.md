@@ -32,6 +32,8 @@ Both sides connect **out** to the relay, so neither needs to be reachable. Sessi
 3. On the `relay` service, set the **domain** to `https://xdebug.example.com:8080`. The `:8080` tells Coolify which container port to proxy; it serves the status page.
 4. Environment variables (see [Configuration](#configuration)): `PUBLIC_HOST=xdebug.example.com`, and **`ALLOWED_KEYS=…`**. Without an allowlist the relay accepts any key, and logs a warning at startup.
 5. Deploy. Then **open TCP ports 9020 and 9021** in your server firewall or cloud security group. They are raw TCP, published directly, not through Coolify's HTTP proxy.
+
+   > **Using Cloudflare?** A proxied DNS record (orange cloud) only passes HTTP, so ports 9020/9021 time out through it. Add a second, **DNS-only** record (grey cloud) such as `relay.example.com` pointing at the server, use it for `client_host` and `--server`, and set `PUBLIC_HOST` to it. The status page can stay on the proxied name.
 6. Open `https://xdebug.example.com`. The page shows the TLS fingerprint and generates a key with ready-to-paste config.
 
 The generated certificate is stored in the `relay-data` volume, so its fingerprint survives redeploys.
